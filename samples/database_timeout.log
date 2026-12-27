@@ -1,0 +1,18 @@
+2026-12-27 10:15:01,004 INFO payments: Received charge request for order 48213
+2026-12-27 10:15:06,017 ERROR payments: Could not save charge for order 48213
+Traceback (most recent call last):
+  File "/srv/payments/app/db.py", line 41, in run_query
+    cursor.execute(sql, params)
+  File "/srv/payments/app/driver.py", line 88, in execute
+    raise TimeoutError("no response from db:5432 after 5 seconds")
+TimeoutError: no response from db:5432 after 5 seconds
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/srv/payments/app/charges.py", line 27, in save_charge
+    run_query(INSERT_CHARGE, charge)
+  File "/srv/payments/app/db.py", line 43, in run_query
+    raise DatabaseError("charge was not saved") from exc
+app.db.DatabaseError: charge was not saved
+2026-12-27 10:15:06,020 INFO payments: Returned 503 for order 48213

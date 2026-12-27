@@ -1,0 +1,17 @@
+[2026-12-27 11:02:44,310] INFO in profile: Loading profile for user 17
+[2026-12-27 11:02:44,318] ERROR in app: Exception on /users/17 [GET]
+Traceback (most recent call last):
+  File "/srv/users/app/views.py", line 19, in show_user
+    return render(profile_for(user_id))
+  File "/srv/users/app/profile.py", line 33, in profile_for
+    return {"name": row["name"], "email": row["email"]}
+                                          ~~~^^^^^^^^^
+KeyError: 'email'
+[2026-12-27 11:03:10,775] ERROR in app: Exception on /users/52 [GET]
+Traceback (most recent call last):
+  File "/srv/users/app/views.py", line 19, in show_user
+    return render(profile_for(user_id))
+  File "/srv/users/app/profile.py", line 33, in profile_for
+    return {"name": row["name"], "email": row["email"]}
+                                          ~~~^^^^^^^^^
+KeyError: 'email'

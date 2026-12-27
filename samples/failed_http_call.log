@@ -1,0 +1,5 @@
+2026-12-27 12:40:00,101 - shipping - INFO - Requesting label for parcel 9001
+2026-12-27 12:40:00,350 - shipping - WARNING - Carrier returned 502, retrying in 2 seconds
+2026-12-27 12:40:02,611 - shipping - ERROR - Carrier returned 502 for parcel 9001, giving up
+2026-12-27 12:41:15,090 - shipping - INFO - Requesting label for parcel 9002
+2026-12-27 12:41:17,422 - shipping - ERROR - Carrier returned 502 for parcel 9002, giving up
