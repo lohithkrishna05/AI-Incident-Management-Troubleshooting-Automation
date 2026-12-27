@@ -1,0 +1,23 @@
+# Starts the database:  docker compose up -d --wait
+name: ai-incident-management
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: incidents
+      POSTGRES_PASSWORD: incidents # for your own computer only
+      POSTGRES_DB: incidents
+    ports:
+      # Only this computer can connect. Port 5433 avoids a clash with a
+      # PostgreSQL that is already installed, which normally uses 5432.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - incident-data:/var/lib/postgresql/data # keeps the data when the container is replaced
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U incidents -d incidents"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  incident-data:

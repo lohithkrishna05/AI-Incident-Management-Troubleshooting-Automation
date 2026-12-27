@@ -41,3 +41,29 @@ class ParseResult(BaseModel):
     unrecognized_lines: int
     error_count: int
     errors: list[ErrorEvent]
+
+
+class IncidentSummary(BaseModel):
+    """One problem being tracked, however many times it has happened."""
+
+    id: int
+    fingerprint: str
+    status: str
+    service: str | None
+    error_type: str | None
+    message: str
+    count: int
+    # When this service received the error. The time in the log is in latest_error.
+    first_seen: datetime
+    last_seen: datetime
+
+
+class Incident(IncidentSummary):
+    latest_error: ErrorEvent
+
+
+class SaveResult(BaseModel):
+    lines_read: int
+    unrecognized_lines: int
+    error_count: int
+    incidents: list[IncidentSummary]

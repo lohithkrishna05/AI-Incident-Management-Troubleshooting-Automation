@@ -51,7 +51,7 @@ CHAIN_MARKERS = {
     "During handling of the above exception, another exception occurred:",
     "The above exception was the direct cause of the following exception:",
 }
-FRAME = re.compile(r'^\s+File "(?P<file>.+)", line (?P<line>\d+)(?:, in (?P<function>.+))?$')
+FRAME = re.compile(r'^\s+File "(?P<file>.+)", line (?P<line>\d{1,9})(?:, in (?P<function>.+))?$')
 EXCEPTION = re.compile(r"^(?P<type>[A-Za-z_][\w.<>]*)(?::\s?(?P<message>.*))?$")
 ANSI_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -103,7 +103,8 @@ def parse_log(text: str) -> ParseResult:
 
 
 def split_lines(text: str) -> list[str]:
-    text = ANSI_COLOUR.sub("", text).replace("\r\n", "\n")
+    # PostgreSQL cannot store the NUL character, which damaged logs can contain.
+    text = ANSI_COLOUR.sub("", text).replace("\r\n", "\n").replace("\x00", "")
     lines = [line.rstrip() for line in text.split("\n")]
     if lines[-1] == "":
         lines.pop()
