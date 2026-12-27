@@ -1,4 +1,4 @@
-# Starts the database:  docker compose up -d --wait
+# Starts the databases:  docker compose up -d --wait
 name: ai-incident-management
 services:
   db:
@@ -15,6 +15,24 @@ services:
       - incident-data:/var/lib/postgresql/data # keeps the data when the container is replaced
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U incidents -d incidents"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Plays the database of the application being investigated, so there is something to
+  # test. Stop it to see a test fail:  docker compose stop demo-db
+  demo-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo # for your own computer only
+      POSTGRES_DB: demo
+    ports:
+      - "127.0.0.1:5434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data # nothing here needs to be kept
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U demo -d demo"]
       interval: 2s
       timeout: 3s
       retries: 30

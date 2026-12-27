@@ -12,8 +12,10 @@ from psycopg import Connection, OperationalError
 
 from app import storage
 from app.ai import AIError, AIProvider, get_ai
+from app.diagnostics import TESTS, run_tests
 from app.investigate import investigate
 from app.models import (
+    DiagnosticResult,
     Incident,
     IncidentSummary,
     Investigation,
@@ -50,7 +52,7 @@ async def lifespan(app: FastAPI):
         pool.close()
 
 
-app = FastAPI(title="AI Incident Management", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="AI Incident Management", version="0.5.0", lifespan=lifespan)
 
 
 @app.exception_handler(OperationalError)
@@ -154,7 +156,7 @@ def get_incident(db: Database, incident_id: IncidentId) -> Incident:
 
 @app.post("/incidents/{incident_id}/investigations", responses=NOT_FOUND)
 def start_investigation(request: Request, incident_id: IncidentId, ai: AI) -> Investigation:
-    """Ask the AI for likely root causes. This can take a few minutes."""
+    """Ask the AI for likely root causes and test them. This can take a few minutes."""
     # The database connection is given back while the AI is thinking.
     with request.app.state.pool.connection() as db:
         incident = find_incident(db, incident_id)
@@ -190,3 +192,9 @@ def search(
 ) -> list[RunbookMatch]:
     """Search the runbooks by words. This does not use the AI."""
     return search_runbooks(db, q, limit)
+
+
+@app.get("/diagnostics")
+def run_diagnostics() -> list[DiagnosticResult]:
+    """Run every diagnostic test now. The tests only read, and this does not use the AI."""
+    return list(run_tests(TESTS).values())

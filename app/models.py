@@ -95,6 +95,23 @@ class RunbookMatch(RunbookSection):
     score: float
 
 
+class DiagnosticResult(BaseModel):
+    """What a diagnostic test found when the investigation ran."""
+
+    name: str
+    statement: str  # the problem that the test looks for
+    problem_found: bool | None = None  # None when the test could not run
+    detail: str
+
+
+Verdict = Literal[
+    "supported",  # a test found the problem
+    "ruled_out",  # a test that settles the question did not find it
+    "inconclusive",  # tests ran and found nothing, but the cause is still possible
+    "untested",  # no test fits, or none could run
+]
+
+
 class Cause(BaseModel):
     title: str
     explanation: str
@@ -102,6 +119,9 @@ class Cause(BaseModel):
     evidence: list[Evidence]
     suggested_check: str
     runbooks: list[RunbookSection] = []  # the runbook sections the AI used
+    verdict: Verdict = "untested"  # what the tests say about this cause
+    verdict_reason: str = "This was saved by an earlier version."
+    tests: list[DiagnosticResult] = []
 
 
 class NewInvestigation(BaseModel):

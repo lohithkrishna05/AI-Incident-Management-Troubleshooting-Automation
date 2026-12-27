@@ -3,6 +3,8 @@
 The AI sees numbered log lines and answers with the numbers of the lines that support
 each cause. We look those lines up ourselves, so the evidence shown is always real.
 The same goes for the runbook sections it says it used.
+
+The AI also picks tests from a fixed list. We run them and label each cause ourselves.
 """
 
 from typing import Literal
@@ -10,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from app.ai import AIError, AIProvider
+from app.diagnostics import TESTS, judge, run_tests
 from app.models import (
     Cause,
     Evidence,
@@ -43,9 +46,23 @@ evidence of what happened.
   must only read information, never change anything.
 - If a runbook section fits a cause, base the check on it and give the section's number.
   Leave the list empty if none fits.
+- For each cause, go through the tests listed below. Choose every test whose statement,
+  if it is true, would make the cause more likely. A cause about a database or an external
+  API that is down, slow, overloaded, blocked or hard to reach has at least one such test.
+  Choose none only if no statement fits, for example when the cause is a wrong setting or
+  a bug in the code.
+- For each chosen test, set rules_out to true only if the cause cannot be right when the
+  statement is false. If the cause could still be right, set it to false.
 - "[hidden]" marks a secret that was removed. It is not part of the problem.
 - Write in plain English that a junior engineer can follow.
-"""
+
+Tests:
+""" + "\n".join(f"- {name}: {test.statement}" for name, test in TESTS.items())
+
+
+class ChosenTest(BaseModel):
+    name: str = Field(json_schema_extra={"enum": list(TESTS)})
+    rules_out: bool = Field(description="True if the cause is wrong when the statement is false")
 
 
 class SuggestedCause(BaseModel):
@@ -55,6 +72,7 @@ class SuggestedCause(BaseModel):
     evidence_lines: list[int] = Field(description="Log line numbers that support this cause")
     suggested_check: str
     runbook_numbers: list[int] = Field(description="Runbook sections used for this cause")
+    tests: list[ChosenTest] = Field(description="The tests whose statements fit this cause")
 
 
 class Answer(BaseModel):
@@ -76,11 +94,16 @@ def investigate(
     except ValidationError as error:
         raise AIError("The AI's answer was not in the expected format. Try again.") from error
 
+    # A cause that no real log line supports is dropped.
+    backed = [c for c in answer.causes[:3] if set(c.evidence_lines) & lines.keys()]
+    results = run_tests(test.name for cause in backed for test in cause.tests)
+
     causes = []
-    for cause in answer.causes[:3]:
+    for cause in backed:
         numbers = sorted(set(cause.evidence_lines) & lines.keys())
-        if not numbers:
-            continue  # nothing in the log supports it
+        names = dict.fromkeys(test.name for test in cause.tests)
+        tests = [results[name] for name in names if name in results]
+        verdict, reason = judge(tests, {test.name for test in cause.tests if test.rules_out})
         causes.append(
             Cause(
                 title=cause.title,
@@ -92,6 +115,9 @@ def investigate(
                     RunbookSection(**sections[n].model_dump(include={"file", "title", "heading"}))
                     for n in sorted(set(cause.runbook_numbers) & sections.keys())
                 ],
+                verdict=verdict,
+                verdict_reason=reason,
+                tests=tests,
             )
         )
     return NewInvestigation(model=ai.model, summary=answer.summary, causes=causes)

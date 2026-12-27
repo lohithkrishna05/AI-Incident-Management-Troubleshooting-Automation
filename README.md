@@ -17,7 +17,7 @@ flowchart LR
     C --> D[Find matching<br/>runbook sections]
     D --> E[Hide secrets]
     E --> F[Ask Gemini for<br/>root causes]
-    F --> G[Check the evidence<br/>and save]
+    F --> G[Check the evidence and<br/>run read-only tests]
     G --> C
 ```
 
@@ -25,7 +25,7 @@ flowchart LR
 2. **Group.** Gives each error a fingerprint, so a repeat raises the count on one incident instead of creating a new one.
 3. **Retrieve.** Finds the runbook sections that fit the incident with PostgreSQL full-text search.
 4. **Investigate.** Asks Gemini for up to three likely causes, most likely first, each with a suggested read-only check.
-5. **Verify.** Keeps only causes that point to log lines that exist, then saves the result with the incident.
+5. **Verify.** Keeps only causes that point to log lines that exist. It then runs read-only tests against the real system and marks each cause as supported, ruled out, inconclusive or untested, with the reason.
 
 ## Example
 
@@ -54,6 +54,7 @@ The sample log contains a payment that failed because the database did not answe
 ## Design decisions
 
 - **Evidence cannot be invented.** The model returns line numbers, not quotes. The service looks up the lines itself and drops any cause without a valid one.
+- **The AI cannot run commands.** It picks from a fixed list of tests written in this repository, and the target database is opened in read-only mode.
 - **Secrets are hidden first.** Common forms of passwords, tokens, private keys, emails and card numbers are masked before any text is sent to the model.
 - **Counts stay correct under load.** Each error is saved with one atomic `INSERT ... ON CONFLICT` statement, so simultaneous requests do not create duplicates or lose counts.
 - **The LLM can be replaced.** Only one file knows about Gemini. Tests use a stand-in, so they are free and need no API key.
@@ -72,7 +73,7 @@ source .venv/bin/activate
 pip install -r requirements-dev.txt
 
 cp .env.example .env            # then add your GEMINI_API_KEY to .env
-docker compose up -d --wait     # starts PostgreSQL
+docker compose up -d --wait     # starts PostgreSQL and a demo database to test
 uvicorn app.main:app --reload
 ```
 
@@ -97,6 +98,7 @@ Interactive API documentation is at http://127.0.0.1:8000/docs. If Gemini does n
 | `GET` | `/incidents/{id}/investigations` | List past investigations |
 | `GET` | `/incidents/{id}/runbooks` | Show the runbook sections that fit an incident |
 | `GET` | `/runbooks/search?q=` | Search the runbooks |
+| `GET` | `/diagnostics` | Run every diagnostic test now, without the AI |
 
 ## Tests
 
@@ -116,6 +118,7 @@ app/
   runbooks.py      loads and searches the runbooks
   redact.py        hides secrets
   investigate.py   builds the question and checks the answer
+  diagnostics.py   read-only tests that check the causes
   ai.py            talks to Gemini
   check_ai.py      diagnoses the connection to Gemini
 runbooks/          sample troubleshooting guides
@@ -129,13 +132,14 @@ tests/
 - [x] Incident storage
 - [x] AI investigation
 - [x] Runbook retrieval
-- [ ] Diagnostic tests that support or rule out each cause
+- [x] Diagnostic tests that support or rule out each cause
 - [ ] Human approval and incident reports
 - [ ] n8n workflow with Slack alerts
 
 ## Limitations
 
 - Reads plain-text Python logs only. JSON logs and other languages are not supported.
-- Suggested causes are ideas to check, not confirmed facts.
+- Suggested causes are ideas to check, not confirmed facts. Tests show the state when the investigation runs, so a problem that has already passed can be marked as ruled out.
+- The tests look at one database and one external API, set in `.env`.
 - Hiding secrets relies on known patterns and cannot catch everything. Use made-up logs with the free Gemini tier, because Google may use that data to improve its products.
 - There is no authentication, so the service should run on a trusted machine only.

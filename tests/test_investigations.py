@@ -12,7 +12,7 @@ from app.main import app
 SAMPLES = Path(__file__).parent.parent / "samples"
 
 
-def cause(title="Database was slow", evidence=(8,), runbooks=()):
+def cause(title="Database was slow", evidence=(8,), runbooks=(), tests=()):
     return {
         "title": title,
         "explanation": "The query got no reply in time.",
@@ -20,6 +20,7 @@ def cause(title="Database was slow", evidence=(8,), runbooks=()):
         "evidence_lines": list(evidence),
         "suggested_check": "Check that db:5432 accepts connections.",
         "runbook_numbers": list(runbooks),
+        "tests": [{"name": name, "rules_out": rules_out} for name, rules_out in tests],
     }
 
 
@@ -158,3 +159,46 @@ def test_investigation_works_without_a_matching_runbook(client, ai):
     result = client.post(save(client, "ERROR:shop:purple zebra")).json()
     assert result["causes"][0]["runbooks"] == []
     assert "<runbook" not in ai.questions[0]
+
+
+UNREACHABLE = "postgresql://demo:demo@127.0.0.1:1/demo"
+
+
+def test_tests_decide_the_verdict(client, ai, url):
+    ai.reply["causes"] = [
+        cause("down", tests=[("database_unreachable", True)]),
+        cause("overloaded", tests=[("database_unreachable", False), ("database_slow", False)]),
+        cause("setting is wrong", tests=[]),
+    ]
+    down, overloaded, setting = client.post(url).json()["causes"]
+    assert down["verdict"] == "ruled_out"
+    assert down["tests"][0]["detail"].startswith("Connected")
+    assert (setting["verdict"], setting["tests"]) == ("untested", [])
+    assert setting["verdict_reason"] == "No test in the list fits this cause."
+    assert overloaded["verdict"] == "inconclusive"
+
+
+def test_ai_cannot_run_anything_outside_the_list(client, ai, url):
+    ai.reply["causes"] = [cause(tests=[("rm -rf /", True)])]
+    (result,) = client.post(url).json()["causes"]
+    assert (result["verdict"], result["tests"]) == ("untested", [])
+
+
+def test_unreachable_database_supports_the_cause(client, ai, url, monkeypatch):
+    monkeypatch.setenv("TARGET_DATABASE_URL", UNREACHABLE)
+    ai.reply["causes"] = [
+        cause("down", tests=[("database_unreachable", True)]),
+        cause("slow", tests=[("database_slow", False)]),
+        cause("locks", tests=[("database_queries_blocked", True)]),
+    ]
+    result = client.post(url).json()
+    assert [c["verdict"] for c in result["causes"]] == ["supported", "supported", "untested"]
+    assert "could run" in result["causes"][2]["verdict_reason"]
+    assert client.get(url).json() == [result]
+
+
+def test_investigation_from_before_tests_existed(client, ai, url, test_database_url):
+    client.post(url)
+    with psycopg.connect(test_database_url) as db:
+        db.execute("UPDATE investigations SET causes = causes #- '{0,verdict}' #- '{0,verdict_reason}'")
+    assert client.get(url).json()[0]["causes"][0]["verdict_reason"].startswith("This was")
