@@ -1,6 +1,7 @@
 """Shapes of the data the API returns."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -34,6 +35,9 @@ class ErrorEvent(BaseModel):
     exception: ExceptionInfo | None = None
     # Exceptions raised before this one in a chained traceback, oldest first.
     earlier_exceptions: list[ExceptionInfo] = []
+    # The error as it appears in the log, with a few lines from before it.
+    log_start_line: int = 1
+    log_lines: list[str] = []
 
 
 class ParseResult(BaseModel):
@@ -67,3 +71,32 @@ class SaveResult(BaseModel):
     unrecognized_lines: int
     error_count: int
     incidents: list[IncidentSummary]
+
+
+class Evidence(BaseModel):
+    """A log line that supports a cause."""
+
+    line: int
+    text: str
+
+
+class Cause(BaseModel):
+    title: str
+    explanation: str
+    confidence: Literal["high", "medium", "low"]
+    evidence: list[Evidence]
+    suggested_check: str
+
+
+class NewInvestigation(BaseModel):
+    """What the AI suggests. These are ideas to check, not confirmed facts."""
+
+    model: str
+    summary: str
+    causes: list[Cause]  # most likely first
+
+
+class Investigation(NewInvestigation):
+    id: int
+    incident_id: int
+    created_at: datetime

@@ -5,13 +5,18 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg import Connection, OperationalError
 
 from app import storage
-from app.models import Incident, IncidentSummary, ParseResult, SaveResult
+from app.ai import AIError, AIProvider, get_ai
+from app.investigate import investigate
+from app.models import Incident, IncidentSummary, Investigation, ParseResult, SaveResult
 from app.parser import parse_log
+
+load_dotenv()  # reads settings such as GEMINI_API_KEY from the .env file
 
 MAX_LOG_BYTES = 1_000_000
 MAX_ID = 2**63 - 1  # the largest number PostgreSQL can use as an id
@@ -36,13 +41,18 @@ async def lifespan(app: FastAPI):
         pool.close()
 
 
-app = FastAPI(title="AI Incident Management", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="AI Incident Management", version="0.3.0", lifespan=lifespan)
 
 
 @app.exception_handler(OperationalError)
 def database_unavailable(request: Request, error: OperationalError) -> JSONResponse:
     logger.error("Database error: %s", error)
     return JSONResponse({"detail": "The database is not available."}, status_code=503)
+
+
+@app.exception_handler(AIError)
+def ai_unavailable(request: Request, error: AIError) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=error.status_code)
 
 
 def get_db(request: Request) -> Iterator[Connection]:
@@ -66,6 +76,8 @@ async def read_log(request: Request) -> str:
 
 Database = Annotated[Connection, Depends(get_db, scope="function")]
 LogText = Annotated[str, Depends(read_log)]
+IncidentId = Annotated[int, Path(ge=1, le=MAX_ID)]
+AI = Annotated[AIProvider, Depends(get_ai)]
 
 # Describes the plain-text body on the /docs page.
 LOG_DOCS = {
@@ -115,10 +127,39 @@ def list_incidents(
     return storage.list_incidents(db, limit, offset)
 
 
-@app.get("/incidents/{incident_id}", responses={404: {"description": "No such incident"}})
-def get_incident(db: Database, incident_id: Annotated[int, Path(ge=1, le=MAX_ID)]) -> Incident:
-    """Show one incident with its latest error and stack trace."""
+def find_incident(db: Connection, incident_id: int) -> Incident:
     incident = storage.get_incident(db, incident_id)
     if incident is None:
         raise HTTPException(404, "There is no incident with this id.")
     return incident
+
+
+NOT_FOUND = {404: {"description": "No such incident"}}
+
+
+@app.get("/incidents/{incident_id}", responses=NOT_FOUND)
+def get_incident(db: Database, incident_id: IncidentId) -> Incident:
+    """Show one incident with its latest error and stack trace."""
+    return find_incident(db, incident_id)
+
+
+@app.post("/incidents/{incident_id}/investigations", responses=NOT_FOUND)
+def start_investigation(request: Request, incident_id: IncidentId, ai: AI) -> Investigation:
+    """Ask the AI for likely root causes. This can take a few minutes."""
+    # The database connection is given back while the AI is thinking.
+    with request.app.state.pool.connection() as db:
+        incident = find_incident(db, incident_id)
+    if not incident.latest_error.log_lines:
+        raise HTTPException(
+            409, "This incident was saved before log lines were kept. Send its log again first."
+        )
+    result = investigate(incident, ai)
+    with request.app.state.pool.connection() as db:
+        return storage.save_investigation(db, incident_id, result)
+
+
+@app.get("/incidents/{incident_id}/investigations", responses=NOT_FOUND)
+def list_investigations(db: Database, incident_id: IncidentId) -> list[Investigation]:
+    """List the investigations of an incident, newest first."""
+    find_incident(db, incident_id)
+    return storage.list_investigations(db, incident_id)

@@ -33,7 +33,7 @@ def start_service(test_database_url, monkeypatch):
     """Start the service on an empty test database. Can be used more than once in a test."""
     monkeypatch.setenv("DATABASE_URL", test_database_url)
     with psycopg.connect(test_database_url) as db:
-        db.execute("DROP TABLE IF EXISTS incidents")
+        db.execute("DROP TABLE IF EXISTS investigations, incidents")
     return lambda: TestClient(app)
 
 

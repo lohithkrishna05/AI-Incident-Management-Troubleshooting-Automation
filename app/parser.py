@@ -16,6 +16,7 @@ from app.models import ErrorEvent, ExceptionInfo, Frame, ParseResult
 
 ERROR_LEVELS = {"ERROR", "CRITICAL", "FATAL"}
 QUIET_LEVELS = {"DEBUG", "INFO"}
+LINES_BEFORE = 10  # how much of the log before an error is kept with it
 
 LEVEL = r"(?P<level>DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL|FATAL)"
 NAME = r"(?P<service>[A-Za-z_][\w.\-]*)"
@@ -85,7 +86,11 @@ def parse_log(text: str) -> ParseResult:
 
     for record in split_records(lines):
         tracebacks = read_tracebacks(record)
-        errors.extend(errors_from(record, tracebacks))
+        for error in errors_from(record, tracebacks):
+            first = max(0, error.start_line - 1 - LINES_BEFORE)
+            error.log_start_line = first + 1
+            error.log_lines = lines[first : error.end_line]
+            errors.append(error)
         if not record.is_logged:
             covered = {i for t in tracebacks for i in range(t.start, t.end + 1)}
             unrecognized += sum(

@@ -1,4 +1,4 @@
-"""Save errors as incidents in PostgreSQL."""
+"""Save incidents and their investigations in PostgreSQL."""
 
 import os
 from pathlib import Path
@@ -8,7 +8,13 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from app.models import ErrorEvent, Incident, IncidentSummary
+from app.models import (
+    ErrorEvent,
+    Incident,
+    IncidentSummary,
+    Investigation,
+    NewInvestigation,
+)
 
 # The default matches compose.yaml. Set DATABASE_URL to use another database.
 DEFAULT_DATABASE_URL = "postgresql://incidents:incidents@127.0.0.1:5433/incidents"
@@ -81,3 +87,21 @@ def get_incident(db: Connection, incident_id: int) -> Incident | None:
         f"SELECT {SUMMARY_COLUMNS}, latest_error FROM incidents WHERE id = %s", (incident_id,)
     ).fetchone()
     return Incident(**row) if row else None
+
+
+def save_investigation(db: Connection, incident_id: int, new: NewInvestigation) -> Investigation:
+    row = db.execute(
+        """
+        INSERT INTO investigations (incident_id, model, summary, causes)
+        VALUES (%s, %s, %s, %s) RETURNING *
+        """,
+        (incident_id, new.model, new.summary, Jsonb(new.model_dump(mode="json")["causes"])),
+    ).fetchone()
+    return Investigation(**row)
+
+
+def list_investigations(db: Connection, incident_id: int) -> list[Investigation]:
+    rows = db.execute(
+        "SELECT * FROM investigations WHERE incident_id = %s ORDER BY id DESC", (incident_id,)
+    )
+    return [Investigation(**row) for row in rows]

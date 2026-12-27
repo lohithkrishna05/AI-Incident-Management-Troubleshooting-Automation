@@ -1,0 +1,7 @@
+# Secrets
+.env
+
+# Files Python makes for itself
+.venv/
+__pycache__/
+.pytest_cache/
