@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Frame(BaseModel):
@@ -136,3 +136,34 @@ class Investigation(NewInvestigation):
     id: int
     incident_id: int
     created_at: datetime
+    # The decision of the person who reviewed it.
+    decision: Literal["pending", "approved", "rejected"]
+    approved_cause: int | None  # 1 is the first cause in the list
+    reviewer: str
+    review_note: str
+    reviewed_at: datetime | None
+
+
+class Approval(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    cause: int = Field(ge=1, description="The cause you agree with. 1 is the first in the list.")
+    note: str = Field("", max_length=1000)
+    reviewer: str = Field("", max_length=100, description="Your name, for the report")
+
+
+class Rejection(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    note: str = Field(
+        min_length=1, max_length=1000, description="What is wrong, or what to look at instead"
+    )
+    reviewer: str = Field("", max_length=100, description="Your name")
+
+
+class Report(BaseModel):
+    id: int
+    incident_id: int
+    investigation_id: int
+    created_at: datetime
+    markdown: str

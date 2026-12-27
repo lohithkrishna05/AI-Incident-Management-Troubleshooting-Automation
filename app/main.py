@@ -7,7 +7,7 @@ from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from psycopg import Connection, OperationalError
 
 from app import storage
@@ -15,15 +15,19 @@ from app.ai import AIError, AIProvider, get_ai
 from app.diagnostics import TESTS, run_tests
 from app.investigate import investigate
 from app.models import (
+    Approval,
     DiagnosticResult,
     Incident,
     IncidentSummary,
     Investigation,
     ParseResult,
+    Rejection,
+    Report,
     RunbookMatch,
     SaveResult,
 )
 from app.parser import parse_log
+from app.report import write_report
 from app.runbooks import load_runbooks, runbooks_for, search_runbooks
 
 load_dotenv()  # reads settings such as GEMINI_API_KEY from the .env file
@@ -52,7 +56,7 @@ async def lifespan(app: FastAPI):
         pool.close()
 
 
-app = FastAPI(title="AI Incident Management", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="AI Incident Management", version="0.6.0", lifespan=lifespan)
 
 
 @app.exception_handler(OperationalError)
@@ -88,6 +92,7 @@ async def read_log(request: Request) -> str:
 Database = Annotated[Connection, Depends(get_db, scope="function")]
 LogText = Annotated[str, Depends(read_log)]
 IncidentId = Annotated[int, Path(ge=1, le=MAX_ID)]
+InvestigationId = Annotated[int, Path(ge=1, le=MAX_ID)]
 AI = Annotated[AIProvider, Depends(get_ai)]
 
 # Describes the plain-text body on the /docs page.
@@ -146,6 +151,10 @@ def find_incident(db: Connection, incident_id: int) -> Incident:
 
 
 NOT_FOUND = {404: {"description": "No such incident"}}
+REVIEW_ERRORS = {
+    404: {"description": "No such investigation"},
+    409: {"description": "It was already reviewed"},
+}
 
 
 @app.get("/incidents/{incident_id}", responses=NOT_FOUND)
@@ -154,21 +163,27 @@ def get_incident(db: Database, incident_id: IncidentId) -> Incident:
     return find_incident(db, incident_id)
 
 
-@app.post("/incidents/{incident_id}/investigations", responses=NOT_FOUND)
-def start_investigation(request: Request, incident_id: IncidentId, ai: AI) -> Investigation:
-    """Ask the AI for likely root causes and test them. This can take a few minutes."""
+def ask_ai(request: Request, incident_id: int, ai: AIProvider) -> Investigation:
+    """Investigate an incident and save the result."""
     # The database connection is given back while the AI is thinking.
     with request.app.state.pool.connection() as db:
         incident = find_incident(db, incident_id)
         runbooks = runbooks_for(db, incident.latest_error)
+        rejected = storage.list_rejected(db, incident_id)
     if not incident.latest_error.log_lines:
         raise HTTPException(
             409, "This incident was saved before log lines were kept. Send its log again first."
         )
     logger.info("Asking %s about incident %s. This can take minutes.", ai.model, incident_id)
-    result = investigate(incident, runbooks, ai)
+    result = investigate(incident, runbooks, rejected, ai)
     with request.app.state.pool.connection() as db:
         return storage.save_investigation(db, incident_id, result)
+
+
+@app.post("/incidents/{incident_id}/investigations", responses=NOT_FOUND)
+def start_investigation(request: Request, incident_id: IncidentId, ai: AI) -> Investigation:
+    """Ask the AI for likely root causes and test them. This can take a few minutes."""
+    return ask_ai(request, incident_id, ai)
 
 
 @app.get("/incidents/{incident_id}/investigations", responses=NOT_FOUND)
@@ -176,6 +191,65 @@ def list_investigations(db: Database, incident_id: IncidentId) -> list[Investiga
     """List the investigations of an incident, newest first."""
     find_incident(db, incident_id)
     return storage.list_investigations(db, incident_id)
+
+
+def find_undecided(db: Connection, investigation_id: int) -> Investigation:
+    investigation = storage.get_investigation(db, investigation_id)
+    if investigation is None:
+        raise HTTPException(404, "There is no investigation with this id.")
+    if investigation.decision != "pending":
+        raise HTTPException(409, f"This investigation was already {investigation.decision}.")
+    return investigation
+
+
+def decide(db: Connection, investigation_id: int, decision: Approval | Rejection) -> Investigation:
+    saved = storage.save_decision(db, investigation_id, decision)
+    if saved is None:  # someone else decided a moment ago
+        raise HTTPException(409, "This investigation was already reviewed.")
+    return saved
+
+
+@app.post("/investigations/{investigation_id}/approve", responses=REVIEW_ERRORS)
+def approve(db: Database, investigation_id: InvestigationId, approval: Approval) -> Report:
+    """Agree with one of the causes. This writes the incident report."""
+    investigation = find_undecided(db, investigation_id)
+    if not investigation.causes:
+        raise HTTPException(409, "This investigation found no causes, so reject it instead.")
+    if approval.cause > len(investigation.causes):
+        raise HTTPException(
+            422, f"This investigation has {len(investigation.causes)} causes. Choose one of them."
+        )
+    approved = decide(db, investigation_id, approval)
+    incident = find_incident(db, approved.incident_id)
+    return storage.save_report(db, approved, write_report(incident, approved))
+
+
+@app.post("/investigations/{investigation_id}/reject", responses=REVIEW_ERRORS)
+def reject(
+    request: Request, investigation_id: InvestigationId, rejection: Rejection, ai: AI
+) -> Investigation:
+    """Disagree with the causes. The AI investigates again with your note."""
+    with request.app.state.pool.connection() as db:
+        find_undecided(db, investigation_id)
+        incident_id = decide(db, investigation_id, rejection).incident_id
+    try:
+        return ask_ai(request, incident_id, ai)
+    except AIError as error:
+        raise AIError(
+            f"Your rejection was saved, but the new investigation failed. {error} "
+            f"To try again: POST /incidents/{incident_id}/investigations",
+            error.status_code,
+        ) from error
+
+
+@app.get("/incidents/{incident_id}/report", responses=NOT_FOUND)
+def get_report(db: Database, incident_id: IncidentId) -> PlainTextResponse:
+    """Show the latest incident report as Markdown text."""
+    find_incident(db, incident_id)
+    report = storage.get_latest_report(db, incident_id)
+    if report is None:
+        raise HTTPException(404, "There is no report yet. Approve an investigation first.")
+    return PlainTextResponse(report.markdown)
 
 
 @app.get("/incidents/{incident_id}/runbooks", responses=NOT_FOUND)

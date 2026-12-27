@@ -18,7 +18,9 @@ flowchart LR
     D --> E[Hide secrets]
     E --> F[Ask Gemini for<br/>root causes]
     F --> G[Check the evidence and<br/>run read-only tests]
-    G --> C
+    G --> H{Human review}
+    H -->|Approve| I[Incident report]
+    H -->|Reject with a note| F
 ```
 
 1. **Parse.** Extracts errors, stack traces and chained exceptions from plain-text Python logs.
@@ -26,6 +28,7 @@ flowchart LR
 3. **Retrieve.** Finds the runbook sections that fit the incident with PostgreSQL full-text search.
 4. **Investigate.** Asks Gemini for up to three likely causes, most likely first, each with a suggested read-only check.
 5. **Verify.** Keeps only causes that point to log lines that exist. It then runs read-only tests against the real system and marks each cause as supported, ruled out, inconclusive or untested, with the reason.
+6. **Review.** A person approves one cause, which writes an incident report, or rejects them all with a note, which starts a new investigation that uses the note.
 
 ## Example
 
@@ -54,6 +57,7 @@ The sample log contains a payment that failed because the database did not answe
 ## Design decisions
 
 - **Evidence cannot be invented.** The model returns line numbers, not quotes. The service looks up the lines itself and drops any cause without a valid one.
+- **A person has the last word.** No report is written until someone approves a cause. The report comes from a template filled with saved findings, so the AI cannot add to it.
 - **The AI cannot run commands.** It picks from a fixed list of tests written in this repository, and the target database is opened in read-only mode.
 - **Secrets are hidden first.** Common forms of passwords, tokens, private keys, emails and card numbers are masked before any text is sent to the model.
 - **Counts stay correct under load.** Each error is saved with one atomic `INSERT ... ON CONFLICT` statement, so simultaneous requests do not create duplicates or lose counts.
@@ -84,6 +88,14 @@ curl -X POST http://127.0.0.1:8000/logs --data-binary @samples/database_timeout.
 curl -X POST http://127.0.0.1:8000/incidents/1/investigations
 ```
 
+Read the causes, then approve one, using the `id` from the end of that reply. This writes the report:
+
+```bash
+curl -X POST http://127.0.0.1:8000/investigations/1/approve \
+  -H "Content-Type: application/json" -d '{"cause": 1, "reviewer": "Your name"}'
+curl http://127.0.0.1:8000/incidents/1/report
+```
+
 Interactive API documentation is at http://127.0.0.1:8000/docs. If Gemini does not answer, `python -m app.check_ai` shows which step fails.
 
 ## API
@@ -96,6 +108,9 @@ Interactive API documentation is at http://127.0.0.1:8000/docs. If Gemini does n
 | `GET` | `/incidents/{id}` | Show one incident with its latest stack trace |
 | `POST` | `/incidents/{id}/investigations` | Ask the AI for likely root causes |
 | `GET` | `/incidents/{id}/investigations` | List past investigations |
+| `POST` | `/investigations/{id}/approve` | Approve a cause and write the incident report |
+| `POST` | `/investigations/{id}/reject` | Reject the causes and investigate again with a note |
+| `GET` | `/incidents/{id}/report` | Show the latest incident report as Markdown |
 | `GET` | `/incidents/{id}/runbooks` | Show the runbook sections that fit an incident |
 | `GET` | `/runbooks/search?q=` | Search the runbooks |
 | `GET` | `/diagnostics` | Run every diagnostic test now, without the AI |
@@ -114,11 +129,12 @@ python -m pytest
 app/
   main.py          HTTP endpoints
   parser.py        finds errors and stack traces in logs
-  storage.py       saves incidents and investigations
+  storage.py       saves incidents, investigations and reports
   runbooks.py      loads and searches the runbooks
   redact.py        hides secrets
   investigate.py   builds the question and checks the answer
   diagnostics.py   read-only tests that check the causes
+  report.py        writes the incident report
   ai.py            talks to Gemini
   check_ai.py      diagnoses the connection to Gemini
 runbooks/          sample troubleshooting guides
@@ -133,7 +149,7 @@ tests/
 - [x] AI investigation
 - [x] Runbook retrieval
 - [x] Diagnostic tests that support or rule out each cause
-- [ ] Human approval and incident reports
+- [x] Human approval and incident reports
 - [ ] n8n workflow with Slack alerts
 
 ## Limitations

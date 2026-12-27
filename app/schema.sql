@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS incidents (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     fingerprint  TEXT NOT NULL UNIQUE,         -- one incident per distinct error
-    status       TEXT NOT NULL DEFAULT 'open',
+    status       TEXT NOT NULL DEFAULT 'open', -- 'diagnosed' once a cause is approved
     service      TEXT,
     error_type   TEXT,
     message      TEXT NOT NULL,
@@ -18,6 +18,22 @@ CREATE TABLE IF NOT EXISTS investigations (
     model       TEXT NOT NULL,   -- which AI model answered
     summary     TEXT NOT NULL,
     causes      JSONB NOT NULL   -- the suggested causes, most likely first
+);
+
+-- Added later, so databases made by an earlier version get these columns too.
+ALTER TABLE investigations
+    ADD COLUMN IF NOT EXISTS decision       TEXT NOT NULL DEFAULT 'pending',
+    ADD COLUMN IF NOT EXISTS approved_cause INTEGER,
+    ADD COLUMN IF NOT EXISTS reviewer       TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS review_note    TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS reviewed_at    TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS reports (
+    id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    incident_id      BIGINT NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
+    investigation_id BIGINT NOT NULL UNIQUE REFERENCES investigations (id) ON DELETE CASCADE,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    markdown         TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS investigations_by_incident ON investigations (incident_id, id);

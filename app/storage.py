@@ -1,4 +1,4 @@
-"""Save incidents and their investigations in PostgreSQL."""
+"""Save incidents, investigations and reports in PostgreSQL."""
 
 import os
 from pathlib import Path
@@ -9,11 +9,14 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from app.models import (
+    Approval,
     ErrorEvent,
     Incident,
     IncidentSummary,
     Investigation,
     NewInvestigation,
+    Rejection,
+    Report,
 )
 
 # The default matches compose.yaml. Set DATABASE_URL to use another database.
@@ -105,3 +108,67 @@ def list_investigations(db: Connection, incident_id: int) -> list[Investigation]
         "SELECT * FROM investigations WHERE incident_id = %s ORDER BY id DESC", (incident_id,)
     )
     return [Investigation(**row) for row in rows]
+
+
+def get_investigation(db: Connection, investigation_id: int) -> Investigation | None:
+    row = db.execute("SELECT * FROM investigations WHERE id = %s", (investigation_id,)).fetchone()
+    return Investigation(**row) if row else None
+
+
+def save_decision(
+    db: Connection, investigation_id: int, decision: Approval | Rejection
+) -> Investigation | None:
+    """Save a decision. Returns None if there already was one, because it is final."""
+    approved = isinstance(decision, Approval)
+    row = db.execute(
+        """
+        UPDATE investigations
+        SET decision = %s, approved_cause = %s, reviewer = %s, review_note = %s,
+            reviewed_at = now()
+        WHERE id = %s AND decision = 'pending'
+        RETURNING *
+        """,
+        (
+            "approved" if approved else "rejected",
+            decision.cause if approved else None,
+            decision.reviewer,
+            decision.note,
+            investigation_id,
+        ),
+    ).fetchone()
+    return Investigation(**row) if row else None
+
+
+def list_rejected(db: Connection, incident_id: int) -> list[Investigation]:
+    """Return the rejected investigations since the last approval, oldest first, 3 at most."""
+    rows = db.execute(
+        """
+        SELECT * FROM investigations
+        WHERE incident_id = %(id)s AND decision = 'rejected' AND reviewed_at > COALESCE(
+            (SELECT max(reviewed_at) FROM investigations
+             WHERE incident_id = %(id)s AND decision = 'approved'),
+            '-infinity')
+        ORDER BY reviewed_at DESC LIMIT 3
+        """,
+        {"id": incident_id},
+    )
+    return [Investigation(**row) for row in rows][::-1]
+
+
+def save_report(db: Connection, investigation: Investigation, markdown: str) -> Report:
+    db.execute(
+        "UPDATE incidents SET status = 'diagnosed' WHERE id = %s", (investigation.incident_id,)
+    )
+    row = db.execute(
+        "INSERT INTO reports (incident_id, investigation_id, markdown) "
+        "VALUES (%s, %s, %s) RETURNING *",
+        (investigation.incident_id, investigation.id, markdown),
+    ).fetchone()
+    return Report(**row)
+
+
+def get_latest_report(db: Connection, incident_id: int) -> Report | None:
+    row = db.execute(
+        "SELECT * FROM reports WHERE incident_id = %s ORDER BY id DESC LIMIT 1", (incident_id,)
+    ).fetchone()
+    return Report(**row) if row else None

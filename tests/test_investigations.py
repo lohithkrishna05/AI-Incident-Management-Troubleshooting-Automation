@@ -1,59 +1,12 @@
 """These tests use a stand-in for the AI, so they are free and need no API key."""
 
 import json
-from pathlib import Path
 
 import psycopg
 import pytest
 
-from app.ai import AIError, get_ai
-from app.main import app
-
-SAMPLES = Path(__file__).parent.parent / "samples"
-
-
-def cause(title="Database was slow", evidence=(8,), runbooks=(), tests=()):
-    return {
-        "title": title,
-        "explanation": "The query got no reply in time.",
-        "confidence": "high",
-        "evidence_lines": list(evidence),
-        "suggested_check": "Check that db:5432 accepts connections.",
-        "runbook_numbers": list(runbooks),
-        "tests": [{"name": name, "rules_out": rules_out} for name, rules_out in tests],
-    }
-
-
-class FakeAI:
-    model = "fake-model"
-
-    def __init__(self):
-        self.reply = {"summary": "The database did not answer.", "causes": [cause()]}
-        self.questions = []
-
-    def ask(self, instructions, question, answer_schema):
-        self.questions.append(question)
-        if isinstance(self.reply, Exception):
-            raise self.reply
-        return self.reply if isinstance(self.reply, str) else json.dumps(self.reply)
-
-
-@pytest.fixture
-def ai():
-    fake = FakeAI()
-    app.dependency_overrides[get_ai] = lambda: fake
-    yield fake
-    app.dependency_overrides.clear()
-
-
-def save(client, log):
-    response = client.post("/logs", content=log)
-    return f"/incidents/{response.json()['incidents'][0]['id']}/investigations"
-
-
-@pytest.fixture
-def url(client):
-    return save(client, (SAMPLES / "database_timeout.log").read_bytes())
+from app.ai import AIError
+from tests.helpers import cause, save
 
 
 def test_causes_quote_the_real_log_lines(client, ai, url):

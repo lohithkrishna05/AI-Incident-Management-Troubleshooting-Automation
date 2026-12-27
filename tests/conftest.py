@@ -8,8 +8,10 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from app.ai import get_ai
 from app.main import app
 from app.storage import DEFAULT_DATABASE_URL
+from tests.helpers import SAMPLES, FakeAI, save
 
 TEST_DATABASE = "incidents_test"
 
@@ -35,7 +37,7 @@ def start_service(test_database_url, monkeypatch):
     monkeypatch.setenv("TARGET_DATABASE_URL", test_database_url)
     monkeypatch.setenv("TARGET_API_URL", "")
     with psycopg.connect(test_database_url) as db:
-        db.execute("DROP TABLE IF EXISTS investigations, incidents, runbook_sections")
+        db.execute("DROP TABLE IF EXISTS reports, investigations, incidents, runbook_sections")
     return lambda: TestClient(app)
 
 
@@ -43,3 +45,17 @@ def start_service(test_database_url, monkeypatch):
 def client(start_service):
     with start_service() as client:
         yield client
+
+
+@pytest.fixture
+def ai():
+    fake = FakeAI()
+    app.dependency_overrides[get_ai] = lambda: fake
+    yield fake
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def url(client):
+    """Save the sample incident. Returns the address of its investigations."""
+    return save(client, (SAMPLES / "database_timeout.log").read_bytes())
