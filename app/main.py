@@ -13,8 +13,16 @@ from psycopg import Connection, OperationalError
 from app import storage
 from app.ai import AIError, AIProvider, get_ai
 from app.investigate import investigate
-from app.models import Incident, IncidentSummary, Investigation, ParseResult, SaveResult
+from app.models import (
+    Incident,
+    IncidentSummary,
+    Investigation,
+    ParseResult,
+    RunbookMatch,
+    SaveResult,
+)
 from app.parser import parse_log
+from app.runbooks import load_runbooks, runbooks_for, search_runbooks
 
 load_dotenv()  # reads settings such as GEMINI_API_KEY from the .env file
 
@@ -32,6 +40,7 @@ async def lifespan(app: FastAPI):
         pool.open(wait=True, timeout=10)
         with pool.connection() as db:
             storage.create_tables(db)
+            logger.info("Loaded %s runbook sections.", load_runbooks(db))
         app.state.pool = pool
         yield
     except OperationalError:
@@ -41,7 +50,7 @@ async def lifespan(app: FastAPI):
         pool.close()
 
 
-app = FastAPI(title="AI Incident Management", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="AI Incident Management", version="0.4.0", lifespan=lifespan)
 
 
 @app.exception_handler(OperationalError)
@@ -149,11 +158,13 @@ def start_investigation(request: Request, incident_id: IncidentId, ai: AI) -> In
     # The database connection is given back while the AI is thinking.
     with request.app.state.pool.connection() as db:
         incident = find_incident(db, incident_id)
+        runbooks = runbooks_for(db, incident.latest_error)
     if not incident.latest_error.log_lines:
         raise HTTPException(
             409, "This incident was saved before log lines were kept. Send its log again first."
         )
-    result = investigate(incident, ai)
+    logger.info("Asking %s about incident %s. This can take minutes.", ai.model, incident_id)
+    result = investigate(incident, runbooks, ai)
     with request.app.state.pool.connection() as db:
         return storage.save_investigation(db, incident_id, result)
 
@@ -163,3 +174,19 @@ def list_investigations(db: Database, incident_id: IncidentId) -> list[Investiga
     """List the investigations of an incident, newest first."""
     find_incident(db, incident_id)
     return storage.list_investigations(db, incident_id)
+
+
+@app.get("/incidents/{incident_id}/runbooks", responses=NOT_FOUND)
+def list_incident_runbooks(db: Database, incident_id: IncidentId) -> list[RunbookMatch]:
+    """Show the runbook sections that fit an incident best. This does not use the AI."""
+    return runbooks_for(db, find_incident(db, incident_id).latest_error)
+
+
+@app.get("/runbooks/search")
+def search(
+    db: Database,
+    q: Annotated[str, Query(min_length=1, max_length=500, examples=["database timeout"])],
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> list[RunbookMatch]:
+    """Search the runbooks by words. This does not use the AI."""
+    return search_runbooks(db, q, limit)

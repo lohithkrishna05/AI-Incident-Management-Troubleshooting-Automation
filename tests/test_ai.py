@@ -94,6 +94,7 @@ def test_slow_answer(server, gemini):
 
 
 def test_no_connection(server, gemini):
+    server.shutdown()
     server.server_close()
     with pytest.raises(AIError, match="Could not reach Gemini"):
         gemini.ask("", "Why?", {})

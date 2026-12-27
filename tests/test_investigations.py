@@ -12,13 +12,14 @@ from app.main import app
 SAMPLES = Path(__file__).parent.parent / "samples"
 
 
-def cause(title="Database was slow", evidence=(8,), confidence="high"):
+def cause(title="Database was slow", evidence=(8,), runbooks=()):
     return {
         "title": title,
         "explanation": "The query got no reply in time.",
-        "confidence": confidence,
+        "confidence": "high",
         "evidence_lines": list(evidence),
         "suggested_check": "Check that db:5432 accepts connections.",
+        "runbook_numbers": list(runbooks),
     }
 
 
@@ -141,3 +142,19 @@ def test_incident_from_before_this_version(client, ai, url, test_database_url):
 def test_unknown_incident(client, ai):
     assert client.post("/incidents/999/investigations").status_code == 404
     assert client.get("/incidents/999/investigations").status_code == 404
+
+
+def test_causes_name_the_runbook_sections_they_used(client, ai, url):
+    ai.reply["causes"] = [cause(runbooks=[1, 1, 99]), cause(runbooks=[])]
+    first, second = client.post(url).json()["causes"]
+    best = client.get(url.replace("investigations", "runbooks")).json()[0]
+    assert first["runbooks"] == [{k: best[k] for k in ("file", "title", "heading")}]
+    assert second["runbooks"] == []
+    assert '<runbook number="1">\nDatabase timeouts: ' in ai.questions[0]
+
+
+def test_investigation_works_without_a_matching_runbook(client, ai):
+    ai.reply["causes"] = [cause(evidence=[1], runbooks=[1])]
+    result = client.post(save(client, "ERROR:shop:purple zebra")).json()
+    assert result["causes"][0]["runbooks"] == []
+    assert "<runbook" not in ai.questions[0]

@@ -77,10 +77,13 @@ class Gemini:
 
 
 def explain(error: Exception) -> AIError:
-    if isinstance(error.__cause__, (httpx2.ConnectTimeout, httpx2.ConnectError)):
-        return AIError("Could not reach Gemini. Check your internet connection.", 503)
-    if isinstance(error.__cause__, httpx2.TimeoutException):
+    cause = error.__cause__
+    if isinstance(cause, httpx2.TimeoutException) and not isinstance(cause, httpx2.ConnectTimeout):
         return AIError("Gemini took too long to answer. Try again later.", 504)
+    if isinstance(cause, httpx2.TransportError):  # no connection, or it broke halfway
+        return AIError(
+            "Could not reach Gemini. To find out why, run: python -m app.check_ai", 503
+        )
     status = getattr(error, "status_code", None)
     if status == 429:
         return AIError("The Gemini usage limit is reached. Wait a while and try again.", 503)

@@ -21,3 +21,21 @@ CREATE TABLE IF NOT EXISTS investigations (
 );
 
 CREATE INDEX IF NOT EXISTS investigations_by_incident ON investigations (incident_id, id);
+
+-- Filled from the files in runbooks/ each time the service starts.
+CREATE TABLE IF NOT EXISTS runbook_sections (
+    file     TEXT NOT NULL,
+    position INTEGER NOT NULL,     -- the order of the sections in the file
+    title    TEXT NOT NULL,
+    heading  TEXT NOT NULL,
+    content  TEXT NOT NULL,
+    -- The words to search in. A match in the title (A) counts most, then the heading (B).
+    search   TSVECTOR GENERATED ALWAYS AS (
+        setweight(to_tsvector('english', title), 'A') ||
+        setweight(to_tsvector('english', heading), 'B') ||
+        setweight(to_tsvector('english', content), 'C')
+    ) STORED,
+    PRIMARY KEY (file, position)
+);
+
+CREATE INDEX IF NOT EXISTS runbook_sections_search ON runbook_sections USING GIN (search);

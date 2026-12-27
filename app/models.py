@@ -80,12 +80,28 @@ class Evidence(BaseModel):
     text: str
 
 
+class RunbookSection(BaseModel):
+    """One part of a runbook."""
+
+    file: str
+    title: str
+    heading: str
+
+
+class RunbookMatch(RunbookSection):
+    """A section that fits a problem. A higher score is a better fit."""
+
+    content: str
+    score: float
+
+
 class Cause(BaseModel):
     title: str
     explanation: str
     confidence: Literal["high", "medium", "low"]
     evidence: list[Evidence]
     suggested_check: str
+    runbooks: list[RunbookSection] = []  # the runbook sections the AI used
 
 
 class NewInvestigation(BaseModel):
