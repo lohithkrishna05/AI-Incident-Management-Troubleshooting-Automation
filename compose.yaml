@@ -1,4 +1,4 @@
-# Starts the databases:  docker compose up -d --wait
+# Starts everything:  docker compose up -d --build --wait
 name: ai-incident-management
 services:
   db:
@@ -37,5 +37,49 @@ services:
       timeout: 3s
       retries: 30
 
+  # The service in app/.
+  api:
+    build: .
+    env_file: .env
+    environment:
+      # Inside Docker, the databases are reached by name instead of 127.0.0.1.
+      DATABASE_URL: postgresql://incidents:incidents@db:5432/incidents
+      TARGET_DATABASE_URL: ${DOCKER_TARGET_DATABASE_URL-postgresql://demo:demo@demo-db:5432/demo}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Runs the workflows in n8n/workflows. Open it at http://localhost:5678
+  n8n:
+    image: n8nio/n8n:3.7.6
+    entrypoint: ["sh", "/setup/start.sh"]
+    environment:
+      WEBHOOK_URL: http://localhost:5678/ # the start of the review links
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false" # lets the workflow read SLACK_WEBHOOK_URL
+      N8N_LISTEN_ADDRESS: 0.0.0.0 # also works where Docker has no IPv6
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:5678:5678"
+    volumes:
+      - n8n-data:/home/node/.n8n # keeps your n8n account and past runs
+      - ./n8n:/setup:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5678/healthz/readiness"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+
 volumes:
   incident-data:
+  n8n-data:

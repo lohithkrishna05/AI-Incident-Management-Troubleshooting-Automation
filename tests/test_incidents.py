@@ -20,6 +20,7 @@ def test_same_log_twice_is_one_incident_with_a_count_of_two(client):
     first = send_sample(client, "database_timeout.log")["incidents"][0]
     second = send_sample(client, "database_timeout.log")["incidents"][0]
     assert (first["count"], second["count"]) == (1, 2)
+    assert (first["is_new"], second["is_new"]) == (True, False)
     assert first["id"] == second["id"]
     assert first["first_seen"] == second["first_seen"]
     assert second["last_seen"] > first["last_seen"]
@@ -31,6 +32,7 @@ def test_repeats_inside_one_log_are_counted(client):
     assert result["error_count"] == 2
     (incident,) = result["incidents"]
     assert incident["count"] == 2
+    assert incident["is_new"]  # the repeat came in the same log
     # The latest occurrence is the one that is kept.
     assert incident["message"] == "Exception on /users/52 [GET]"
 

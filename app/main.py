@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
         pool.close()
 
 
-app = FastAPI(title="AI Incident Management", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="AI Incident Management", version="0.7.0", lifespan=lifespan)
 
 
 @app.exception_handler(OperationalError)

@@ -1,0 +1,6 @@
+# Only what the service needs goes into the image. Above all, not .env with its keys.
+*
+!requirements.txt
+!app
+!runbooks
+**/__pycache__

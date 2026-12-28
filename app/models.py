@@ -66,11 +66,15 @@ class Incident(IncidentSummary):
     latest_error: ErrorEvent
 
 
+class SavedIncident(IncidentSummary):
+    is_new: bool  # False when the same error was already known
+
+
 class SaveResult(BaseModel):
     lines_read: int
     unrecognized_lines: int
     error_count: int
-    incidents: list[IncidentSummary]
+    incidents: list[SavedIncident]
 
 
 class Evidence(BaseModel):

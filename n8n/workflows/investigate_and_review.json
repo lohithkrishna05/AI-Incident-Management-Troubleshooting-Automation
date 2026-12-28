@@ -1,0 +1,758 @@
+{
+  "id": "investigateIncident",
+  "name": "Investigate and review",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "investigate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c153dc65-6af8-52e2-aa37-2fae02a335ef",
+      "name": "Get an incident",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "1f0c2f0e-6c0b-4a53-9a53-0b8f8f4c7a02"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ message: 'The review link works when the investigation is finished. This can take a few minutes.', review_url: $execution.resumeFormUrl }) }}",
+        "options": {}
+      },
+      "id": "8d782158-1878-56ff-a016-6b0cf79e7fbb",
+      "name": "Answer with the review link",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://api:8000/incidents/{{ $('Get an incident').first().json.body.incident_id }}/investigations",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 900000
+        }
+      },
+      "id": "0e7c3db4-dc8c-5222-8a29-f67ce546d2f0",
+      "name": "Ask the service to investigate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7ba3b6ca-7b8a-57ec-9d8b-26ec0e334069",
+              "leftValue": "={{ $json.statusCode }}",
+              "rightValue": 200,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5ae33fc9-2d64-521f-acd1-18468776088e",
+      "name": "Did it work?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "sendToSlack"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "text": "=:warning: *Incident {{ $('Get an incident').first().json.body.incident_id }} could not be investigated.*\n{{ $json.body?.detail ?? 'The service did not answer.' }}\nTo start a new review, run this:\n```curl http://localhost:5678/webhook/investigate -H 'Content-Type: application/json' -d '{ \"incident_id\": {{ $('Get an incident').first().json.body.incident_id }} }'```"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c5d8d687-409d-573d-8880-aece8d855bec",
+      "name": "Say that it failed",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        240
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ $('Did it work?').first(1).json.body?.detail ?? 'The service did not answer.' }}"
+      },
+      "id": "dcf9fc86-1262-59e7-afd5-c4d4f65d541d",
+      "name": "Stop",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Writes the Slack message and the text of the review form.\nconst found = $input.first().json.body;\nconst cut = (text, length) => (text.length > length ? text.slice(0, length) + '…' : text);\n// The AI's words are shown as plain text, never as links or HTML.\nconst safe = (text, length = 600) =>\n  cut(String(text), length).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst causes = found.causes.map((cause, index) => ({\n  title: `${index + 1}. ${safe(cause.title, 200)}`,\n  status: `${cause.verdict.replace('_', ' ')}, ${cause.confidence} confidence`,\n  reason: safe(cause.verdict_reason, 300),\n  explanation: safe(cause.explanation),\n  check: safe(cause.suggested_check),\n}));\n\nconst slack = [\n  `:rotating_light: *Incident ${found.incident_id} needs a review*`,\n  safe(found.summary),\n  ...causes.map((c) => `*${c.title}* (${c.status})\\n${c.reason}`),\n  causes.length ? '' : 'The AI found no cause that the log supports.',\n  `<${$execution.resumeFormUrl}|Approve or reject>`,\n].filter(Boolean).join('\\n\\n');\n\nconst form = [\n  safe(found.summary),\n  ...causes.map(\n    (c) => `<b>${c.title}</b>\\n<i>${c.status}</i>. ${c.reason}\\n${c.explanation}\\n<b>Check:</b> ${c.check}`,\n  ),\n  causes.length ? '' : 'The AI found no cause that the log supports. Reject this and add a hint.',\n].filter(Boolean).join('\\n\\n');\n\nreturn [{\n  json: {\n    incident_id: found.incident_id,\n    investigation_id: found.id,\n    titles: causes.map((c) => c.title),\n    slack,\n    form,\n  },\n}];"
+      },
+      "id": "325024ca-43bf-5f0c-b5b1-a388d0471b25",
+      "name": "Write the message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "sendToSlack"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "text": "={{ $json.slack }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7c05e6b6-f70a-5de5-a0ac-543fb727a9b4",
+      "name": "Alert Slack",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        0
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "formTitle": "=Review incident {{ $('Write the message').first().json.incident_id }}",
+        "formDescription": "={{ $json.problem ? '<b>' + $json.problem + '</b><br><br>' : '' }}{{ $('Write the message').first().json.form }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Your decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve cause 1"
+                  },
+                  {
+                    "option": "Approve cause 2"
+                  },
+                  {
+                    "option": "Approve cause 3"
+                  },
+                  {
+                    "option": "Reject and investigate again"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Note",
+              "fieldType": "textarea",
+              "placeholder": "Needed for a rejection: what is wrong, or what to look at instead"
+            },
+            {
+              "fieldLabel": "Your name",
+              "placeholder": "For the report"
+            }
+          ]
+        },
+        "responseMode": "responseNode",
+        "limitWaitTime": true,
+        "resumeAmount": 7,
+        "resumeUnit": "days",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "9336e087-7cdb-5bcb-b3fe-f5b774b8a4dd",
+      "name": "Wait for a person",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "webhookId": "1f0c2f0e-6c0b-4a53-9a53-0b8f8f4c7a03"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the submitted form into what the service expects.\nconst form = $input.first().json;\nconst { incident_id, investigation_id } = $('Write the message').first().json;\nconst choice = form['Your decision'] ?? '';\nconst cause = Number(choice.match(/^Approve cause (\\d)/)?.[1] ?? 0);\nconst note = (form['Note'] ?? '').trim();\nlet action = 'none'; // nobody answered in time\nif (cause) action = 'approve';\nelse if (choice) action = note ? 'reject' : 'ask again';\nreturn [{\n  json: {\n    incident_id,\n    investigation_id,\n    action,\n    problem: 'A rejection needs a note. Say what is wrong, or what to look at instead.',\n    decision: { ...(cause && { cause }), note, reviewer: (form['Your name'] ?? '').trim() },\n  },\n}];"
+      },
+      "id": "aaf2c354-2382-569e-852f-8cdffa522967",
+      "name": "Read the decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "91878bf1-6fa8-5151-89db-870ca250bec1",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "approve",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "approve"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "91878bf1-6fa8-5151-89db-870ca250bec1",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "reject",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reject"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "91878bf1-6fa8-5151-89db-870ca250bec1",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "ask again",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ask again"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "63150585-b5ae-5f7d-82b7-a8d1c90be6eb",
+      "name": "Which decision?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://api:8000/investigations/{{ $json.investigation_id }}/approve",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.decision) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "7505fb82-fb45-5f17-9372-9933b6b5a33c",
+      "name": "Approve",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7ba3b6ca-7b8a-57ec-9d8b-26ec0e334069",
+              "leftValue": "={{ $json.statusCode }}",
+              "rightValue": 200,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1b050156-a265-5657-84b3-bdf5a4cee083",
+      "name": "Was it saved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ redirectURL: 'http://localhost:8000/incidents/' + $json.body.incident_id + '/report' }) }}",
+        "options": {}
+      },
+      "id": "a9753a18-3cfe-500a-9297-d31657588a60",
+      "name": "Open the report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "sendToSlack"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "text": "=:white_check_mark: *Incident {{ $('Read the decision').first().json.incident_id }}: cause approved*\n{{ $('Write the message').first().json.titles[$('Read the decision').first().json.decision.cause - 1] }}\n<http://localhost:8000/incidents/{{ $('Read the decision').first().json.incident_id }}/report|Read the incident report>"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b9c66265-7e13-5a79-80c9-499685b517c1",
+      "name": "Share the report",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2640,
+        -320
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// The reason comes from the form check or from the service.\nconst { problem, body } = $input.first().json;\nconst detail = problem ?? body?.detail ?? 'The service did not answer. Try again.';\nreturn [{ json: { problem: Array.isArray(detail) ? detail[0].msg : detail } }];"
+      },
+      "id": "fe4946dd-8742-5f9d-ad00-da7bfaadd869",
+      "name": "Explain the problem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ formSubmittedText: $json.problem }) }}",
+        "options": {}
+      },
+      "id": "b9abbb38-eb8d-55f5-b346-b0a48f81fdd2",
+      "name": "Show the form again",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ formSubmittedText: 'Rejected. The AI is investigating again with your note. This page shows the new causes when they are ready, in a few minutes.' }) }}",
+        "options": {}
+      },
+      "id": "5ad3d9aa-0587-501d-b5b9-8548fe26d748",
+      "name": "Confirm the rejection",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://api:8000/investigations/{{ $('Read the decision').first().json.investigation_id }}/reject",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Read the decision').first().json.decision) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 900000
+        }
+      },
+      "id": "4880cfbc-baf4-581e-ad84-9a71d3a88559",
+      "name": "Reject",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Get an incident": {
+      "main": [
+        [
+          {
+            "node": "Answer with the review link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer with the review link": {
+      "main": [
+        [
+          {
+            "node": "Ask the service to investigate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask the service to investigate": {
+      "main": [
+        [
+          {
+            "node": "Did it work?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Did it work?": {
+      "main": [
+        [
+          {
+            "node": "Write the message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Say that it failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Say that it failed": {
+      "main": [
+        [
+          {
+            "node": "Stop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the message": {
+      "main": [
+        [
+          {
+            "node": "Alert Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Slack": {
+      "main": [
+        [
+          {
+            "node": "Wait for a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for a person": {
+      "main": [
+        [
+          {
+            "node": "Read the decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the decision": {
+      "main": [
+        [
+          {
+            "node": "Which decision?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which decision?": {
+      "main": [
+        [
+          {
+            "node": "Approve",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirm the rejection",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approve": {
+      "main": [
+        [
+          {
+            "node": "Was it saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was it saved?": {
+      "main": [
+        [
+          {
+            "node": "Open the report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain the problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open the report": {
+      "main": [
+        [
+          {
+            "node": "Share the report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show the form again": {
+      "main": [
+        [
+          {
+            "node": "Wait for a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm the rejection": {
+      "main": [
+        [
+          {
+            "node": "Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reject": {
+      "main": [
+        [
+          {
+            "node": "Did it work?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain the problem": {
+      "main": [
+        [
+          {
+            "node": "Show the form again",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

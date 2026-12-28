@@ -1,0 +1,185 @@
+{
+  "id": "receiveErrors",
+  "name": "Receive errors",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "logs",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "87bbb21f-6e6a-5465-9132-7939342f990d",
+      "name": "Get a log",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "1f0c2f0e-6c0b-4a53-9a53-0b8f8f4c7a01"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/logs",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "inputDataFieldName": "data",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "b4a47d63-ca5c-561e-8f53-ee7f5a240cf2",
+      "name": "Save the errors",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The same error again only raises a count, so only new incidents are investigated.\nconst { statusCode, body } = $input.first().json;\nif (statusCode !== 200) {\n  return [{ json: { reply: body, status: statusCode, new_ids: [] } }];\n}\nconst new_ids = body.incidents.filter((i) => i.is_new).map((i) => i.id);\nconst incidents = body.incidents.map(({ id, service, error_type, count, is_new }) => ({\n  id, service, error_type, count, is_new,\n}));\nconst message = new_ids.length\n  ? `Investigating new incidents: ${new_ids.join(', ')}. This can take a few minutes.`\n  : 'No new incidents, so nothing to investigate.';\nreturn [{ json: { reply: { message, incidents }, status: 200, new_ids } }];"
+      },
+      "id": "84b3eaf6-3a62-5be6-9ba3-d65c534ff10f",
+      "name": "Find the new incidents",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.reply) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "fd811645-a9c3-5436-988e-01ea62d1a2d1",
+      "name": "Answer the app",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('Find the new incidents').first().json.new_ids.map((id) => ({ json: { incident_id: id } }));"
+      },
+      "id": "9b62851a-1294-54d0-b399-8a90c87b268d",
+      "name": "One at a time",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/investigate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ incident_id: $json.incident_id }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "37bda483-fcfa-5256-ae43-5dcb238f07c5",
+      "name": "Start an investigation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Get a log": {
+      "main": [
+        [
+          {
+            "node": "Save the errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save the errors": {
+      "main": [
+        [
+          {
+            "node": "Find the new incidents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find the new incidents": {
+      "main": [
+        [
+          {
+            "node": "Answer the app",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer the app": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One at a time": {
+      "main": [
+        [
+          {
+            "node": "Start an investigation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

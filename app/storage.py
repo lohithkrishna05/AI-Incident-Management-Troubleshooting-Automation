@@ -17,6 +17,7 @@ from app.models import (
     NewInvestigation,
     Rejection,
     Report,
+    SavedIncident,
 )
 
 # The default matches compose.yaml. Set DATABASE_URL to use another database.
@@ -56,9 +57,9 @@ def create_tables(db: Connection) -> None:
     db.execute(SCHEMA.read_text(encoding="utf-8"))
 
 
-def save_errors(db: Connection, errors: list[ErrorEvent]) -> list[IncidentSummary]:
+def save_errors(db: Connection, errors: list[ErrorEvent]) -> list[SavedIncident]:
     """Save every error and return the incidents they belong to, without repeats."""
-    saved: dict[int, IncidentSummary] = {}
+    saved: dict[int, SavedIncident] = {}
     # A fixed order stops two requests from each waiting for a row the other holds.
     # Sorting keeps repeats of one error in log order, so the newest is saved last.
     for error in sorted(errors, key=lambda e: e.fingerprint):
@@ -73,7 +74,11 @@ def save_errors(db: Connection, errors: list[ErrorEvent]) -> list[IncidentSummar
                 "latest_error": Jsonb(error.model_dump(mode="json")),
             },
         ).fetchone()
-        saved[row["id"]] = IncidentSummary(**row)
+        # A count of 1 means that this error created the incident. Repeats of a new
+        # error later in the same log do not make it old.
+        known = saved.get(row["id"])
+        is_new = known.is_new if known else row["count"] == 1
+        saved[row["id"]] = SavedIncident(**row, is_new=is_new)
     return sorted(saved.values(), key=lambda incident: incident.id)
 
 
