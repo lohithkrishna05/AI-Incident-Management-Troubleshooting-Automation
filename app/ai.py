@@ -10,7 +10,7 @@ from google.genai import types
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 CONNECT_SECONDS = 10  # reaching Gemini is quick, so a longer wait means a network problem
-ANSWER_SECONDS = 300  # writing the answer can take minutes when Gemini is busy
+ANSWER_SECONDS = 600  # writing the answer can take minutes when Gemini is busy
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -87,6 +87,8 @@ def explain(error: Exception) -> AIError:
     status = getattr(error, "status_code", None)
     if status == 429:
         return AIError("The Gemini usage limit is reached. Wait a while and try again.", 503)
+    if status == 503:
+        return AIError("Gemini is too busy right now. Try again in a few minutes.", 503)
     if status in (401, 403) or (status == 400 and "api key" in str(error).lower()):
         return AIError("Gemini did not accept the API key. Check GEMINI_API_KEY in your .env file.")
     if status == 404:

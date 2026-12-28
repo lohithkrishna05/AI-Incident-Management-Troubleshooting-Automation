@@ -67,7 +67,8 @@ def test_request_and_answer(server, gemini):
         (404, "No such model", "GEMINI_MODEL", 502),
         (400, "Bad schema", "rejected the request", 502),
         (429, "Quota", "usage limit", 503),
-        (503, "Overloaded", "not available", 503),
+        (503, "Overloaded", "too busy", 503),
+        (500, "Broken", "not available", 503),
     ],
 )
 def test_errors_are_explained(server, gemini, status, message, expected, our_status):

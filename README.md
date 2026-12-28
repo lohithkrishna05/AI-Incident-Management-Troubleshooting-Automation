@@ -72,6 +72,7 @@ The sample log contains a payment that failed because the database did not answe
 - **Counts stay correct under load.** Each error is saved with one atomic `INSERT ... ON CONFLICT` statement, so simultaneous requests do not create duplicates or lose counts.
 - **The LLM can be replaced.** Only one file knows about Gemini. Tests use a stand-in, so they are free and need no API key.
 - **A Slack problem does not stop the work.** If a message cannot be sent, the review form still opens and the incident can still be closed.
+- **A busy AI does not lose an incident.** When Gemini is overloaded or too slow, n8n says so in Slack and tries again after 2, 5, 10, 20 and 30 minutes.
 - **Search needs no extra service.** PostgreSQL full-text search handles a small set of runbooks without a separate vector database.
 
 ## Getting started
@@ -106,7 +107,7 @@ After a minute or so, the alert appears in Slack. Its link opens the review form
 | http://localhost:5678/home/workflows | The workflows in n8n. The first visit asks you to create a local account. |
 | http://localhost:8000/docs | Interactive documentation of the service |
 
-The workflows are loaded the first time n8n starts. Later changes to the files in `n8n/workflows` have to be imported in n8n by hand.
+n8n loads the workflows from `n8n/workflows` when it starts. After a change to those files, run `docker compose restart n8n`. This replaces any changes you made to them in the n8n editor.
 
 ### Without Slack
 
@@ -189,7 +190,7 @@ app/
   check_ai.py      diagnoses the connection to Gemini
 n8n/
   workflows/       the three n8n workflows
-  start.sh         loads the workflows the first time n8n starts
+  start.sh         loads new or changed workflows, then starts n8n
 demo/              a small application that fails on purpose
 runbooks/          sample troubleshooting guides
 samples/           made-up logs to try

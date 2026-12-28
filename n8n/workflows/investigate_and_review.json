@@ -45,7 +45,7 @@
               "neverError": true
             }
           },
-          "timeout": 900000
+          "timeout": 1300000
         }
       },
       "id": "0e7c3db4-dc8c-5222-8a29-f67ce546d2f0",
@@ -92,6 +92,94 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "02becc5f-7fd2-5a45-8d04-0d652a1b0309",
+              "leftValue": "={{ [503, 504].includes($json.statusCode) && $runIndex < 5 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bd1826b3-b61a-5628-88f6-100b291e47b9",
+      "name": "Is Gemini busy?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "sendToSlack"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "text": "=:hourglass_flowing_sand: *Incident {{ $('Get an incident').first().json.body.incident_id }} has to wait*\n{{ ($json.body?.detail ?? 'The service did not answer.').split(/ (Try again|To try again|Wait a while)/)[0] }}\nn8n tries again in {{ [2, 5, 10, 20, 30][$runIndex] }} minutes."
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "11800207-995c-57c3-8026-3a468798c10e",
+      "name": "Say when it tries again",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        180
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ [2, 5, 10, 20, 30][$runIndex] }}",
+        "unit": "minutes"
+      },
+      "id": "25a204bc-c061-5765-a461-17adc7d0caca",
+      "name": "Wait a while",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        180
+      ],
+      "webhookId": "1f0c2f0e-6c0b-4a53-9a53-0b8f8f4c7a04"
+    },
+    {
+      "parameters": {
         "workflowId": {
           "__rl": true,
           "mode": "id",
@@ -122,8 +210,8 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        880,
-        240
+        1100,
+        340
       ],
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
@@ -137,8 +225,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        1100,
-        240
+        1320,
+        340
       ]
     },
     {
@@ -520,7 +608,7 @@
               "neverError": true
             }
           },
-          "timeout": 900000
+          "timeout": 1300000
         }
       },
       "id": "4880cfbc-baf4-581e-ad84-9a71d3a88559",
@@ -578,7 +666,47 @@
         ],
         [
           {
+            "node": "Is Gemini busy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Gemini busy?": {
+      "main": [
+        [
+          {
+            "node": "Say when it tries again",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Say that it failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Say when it tries again": {
+      "main": [
+        [
+          {
+            "node": "Wait a while",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait a while": {
+      "main": [
+        [
+          {
+            "node": "Ask the service to investigate",
             "type": "main",
             "index": 0
           }
